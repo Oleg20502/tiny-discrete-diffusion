@@ -1,6 +1,5 @@
 import os
 import json
-import logging
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -9,40 +8,6 @@ from pathlib import Path
 from datetime import datetime
 
 from diffusion import Diffusion
-
-
-def get_logger(name: str, log_file: Optional[Path] = None) -> logging.Logger:
-    """Create and configure a logger."""
-    logger = logging.getLogger(name)
-    
-    # Avoid adding handlers multiple times
-    if logger.handlers:
-        return logger
-    
-    logger.setLevel(logging.DEBUG)
-    
-    # Console handler
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
-    console_format = logging.Formatter(
-        "%(asctime)s | %(levelname)s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
-    )
-    console_handler.setFormatter(console_format)
-    logger.addHandler(console_handler)
-    
-    # File handler (if log file specified)
-    if log_file is not None:
-        file_handler = logging.FileHandler(log_file)
-        file_handler.setLevel(logging.DEBUG)
-        file_format = logging.Formatter(
-            "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S"
-        )
-        file_handler.setFormatter(file_format)
-        logger.addHandler(file_handler)
-    
-    return logger
 
 
 class TrainingConfig:
@@ -70,7 +35,7 @@ class TrainingConfig:
         self.save_every = save_every
         self.num_samples = num_samples
         self.sample_seq_len = sample_seq_len
-        self.sample_steps = sample_steps or [10, 50, 100, 200]
+        self.sample_steps = sample_steps or [1, 2, 4, 8, 16, 32]
         self.output_dir = output_dir
         self.gradient_clip = gradient_clip
 
@@ -98,21 +63,6 @@ class Trainer:
         self.model = model.to(self.device)
         self.diffusion = diffusion
         
-        # Setup output directories
-        self.output_dir = Path(self.config.output_dir)
-        self.checkpoint_dir = self.output_dir / "checkpoints"
-        self.samples_dir = self.output_dir / "samples"
-        self.logs_dir = self.output_dir / "logs"
-        
-        for dir_path in [self.checkpoint_dir, self.samples_dir, self.logs_dir]:
-            dir_path.mkdir(parents=True, exist_ok=True)
-        
-        # Setup logger
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.log_file = self.logs_dir / f"train_{timestamp}.log"
-        self.metrics_file = self.logs_dir / f"metrics_{timestamp}.jsonl"
-        self.logger = get_logger("trainer", self.log_file)
-        
         # Setup data loader
         self.train_loader = DataLoader(
             train_dataset,
@@ -132,15 +82,28 @@ class Trainer:
         )
         self.scheduler = scheduler
         
+        # Setup output directories
+        self.output_dir = Path(self.config.output_dir)
+        self.checkpoint_dir = self.output_dir / "checkpoints"
+        self.samples_dir = self.output_dir / "samples"
+        self.logs_dir = self.output_dir / "logs"
+        
+        for dir_path in [self.checkpoint_dir, self.samples_dir, self.logs_dir]:
+            dir_path.mkdir(parents=True, exist_ok=True)
+        
         # Training state
         self.global_step = 0
         self.current_epoch = 0
         self.train_losses: List[Dict[str, Any]] = []
+        
+        # Log file
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.log_file = self.logs_dir / f"train_log_{timestamp}.jsonl"
     
-    def _log_metrics(self, data: Dict[str, Any]):
-        """Log metrics to JSONL file."""
+    def _log(self, data: Dict[str, Any]):
+        """Log data to file and print."""
         data["timestamp"] = datetime.now().isoformat()
-        with open(self.metrics_file, "a") as f:
+        with open(self.log_file, "a") as f:
             f.write(json.dumps(data) + "\n")
     
     def _train_step(self, batch) -> float:
@@ -254,22 +217,14 @@ class Trainer:
         if self.scheduler is not None and "scheduler_state_dict" in checkpoint:
             self.scheduler.load_state_dict(checkpoint["scheduler_state_dict"])
         
-        self.logger.info(f"Loaded checkpoint from step {self.global_step}")
+        print(f"Loaded checkpoint from step {self.global_step}")
     
     def train(self):
         """Run the full training loop."""
-        num_params = sum(p.numel() for p in self.model.parameters())
-        
-        self.logger.info("=" * 60)
-        self.logger.info("Starting training")
-        self.logger.info("=" * 60)
-        self.logger.info(f"Device: {self.device}")
-        self.logger.info(f"Model parameters: {num_params:,}")
-        self.logger.info(f"Output directory: {self.output_dir}")
-        self.logger.info(f"Batch size: {self.config.batch_size}")
-        self.logger.info(f"Learning rate: {self.config.learning_rate}")
-        self.logger.info(f"Num epochs: {self.config.num_epochs}")
-        self.logger.info("=" * 60)
+        print(f"Starting training on {self.device}")
+        print(f"Model parameters: {sum(p.numel() for p in self.model.parameters()):,}")
+        print(f"Output directory: {self.output_dir}")
+        print("-" * 60)
         
         running_loss = 0.0
         loss_count = 0
@@ -290,16 +245,15 @@ class Trainer:
                     avg_loss = running_loss / loss_count
                     lr = self.optimizer.param_groups[0]["lr"]
                     
-                    # Log to metrics file
-                    self._log_metrics({
+                    log_data = {
                         "step": self.global_step,
                         "epoch": epoch,
                         "loss": avg_loss,
                         "lr": lr,
-                    })
+                    }
+                    self._log(log_data)
                     
-                    # Log to console
-                    self.logger.info(
+                    print(
                         f"Step {self.global_step:>8d} | "
                         f"Epoch {epoch:>3d} | "
                         f"Loss: {avg_loss:.4f} | "
@@ -311,32 +265,30 @@ class Trainer:
                 
                 # Generate and save samples
                 if self.global_step % self.config.sample_every == 0:
-                    self.logger.info(f"Generating samples at step {self.global_step}...")
+                    print(f"\nGenerating samples at step {self.global_step}...")
                     samples = self.generate_samples(self.global_step)
                     sample_file = self._save_samples(samples, self.global_step)
                     
                     # Log sample info
-                    self._log_metrics({
+                    sample_log = {
                         "step": self.global_step,
                         "event": "samples_generated",
                         "sample_steps": self.config.sample_steps,
                         "file": str(sample_file),
-                    })
+                    }
+                    self._log(sample_log)
                     
                     for num_steps, sample_tensor in samples.items():
-                        self.logger.debug(f"  Steps={num_steps}: Generated {sample_tensor.shape}")
-                    
-                    self.logger.info(f"Samples saved to {sample_file}")
+                        print(f"  Steps={num_steps}: Generated {sample_tensor.shape}")
+                    print()
                 
                 # Save checkpoint
                 if self.global_step % self.config.save_every == 0:
                     checkpoint_path = self.save_checkpoint(self.global_step)
-                    self.logger.info(f"Saved checkpoint: {checkpoint_path}")
+                    print(f"Saved checkpoint: {checkpoint_path}\n")
         
         # Final save
         self.save_checkpoint(self.global_step, is_best=True)
-        self.logger.info("=" * 60)
-        self.logger.info(f"Training complete! Total steps: {self.global_step}")
-        self.logger.info("=" * 60)
+        print(f"\nTraining complete! Total steps: {self.global_step}")
         
         return self.model

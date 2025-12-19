@@ -19,7 +19,6 @@ Or with a bash script:
 """
 
 import sys
-import logging
 import argparse
 from pathlib import Path
 
@@ -32,15 +31,6 @@ from torch.utils.data import Dataset
 from model import DiffusionBERT
 from diffusion import Diffusion
 from trainer import Trainer, TrainingConfig
-
-
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
-logger = logging.getLogger(__name__)
 
 
 class RandomTokenDataset(Dataset):
@@ -204,14 +194,15 @@ def main():
     else:
         device = torch.device(args.device)
     
-    logger.info("=" * 60)
-    logger.info("Discrete Diffusion Training")
-    logger.info("=" * 60)
-    logger.info(f"Device: {device}")
-    logger.info(f"Seed: {args.seed}")
+    print("=" * 60)
+    print("Discrete Diffusion Training")
+    print("=" * 60)
+    print(f"Device: {device}")
+    print(f"Seed: {args.seed}")
+    print()
     
     # Create model
-    logger.info("Creating model...")
+    print("Creating model...")
     model = DiffusionBERT(
         vocab_size=args.vocab_size,
         dim=args.dim,
@@ -221,11 +212,12 @@ def main():
         mlp_ratio=args.mlp_ratio,
         dropout=args.dropout,
     )
-    logger.info(f"  Vocab size: {args.vocab_size}")
-    logger.info(f"  Dimension: {args.dim}")
-    logger.info(f"  Depth: {args.depth}")
-    logger.info(f"  Heads: {args.num_heads}")
-    logger.info(f"  Parameters: {model.num_params:,}")
+    print(f"  Vocab size: {args.vocab_size}")
+    print(f"  Dimension: {args.dim}")
+    print(f"  Depth: {args.depth}")
+    print(f"  Heads: {args.num_heads}")
+    print(f"  Parameters: {model.num_params:,}")
+    print()
     
     # Create diffusion
     diffusion = Diffusion(
@@ -236,14 +228,15 @@ def main():
     
     # Create dataset
     # NOTE: Replace this with your actual dataset
-    logger.info("Creating dataset...")
+    print("Creating dataset...")
     train_dataset = RandomTokenDataset(
         vocab_size=args.vocab_size,
         seq_len=args.seq_len,
         num_samples=args.num_train_samples,
     )
-    logger.info(f"  Samples: {len(train_dataset)}")
-    logger.info(f"  Sequence length: {args.seq_len}")
+    print(f"  Samples: {len(train_dataset)}")
+    print(f"  Sequence length: {args.seq_len}")
+    print()
     
     # Training config
     config = TrainingConfig(
@@ -280,8 +273,9 @@ def main():
     
     # Resume from checkpoint if specified
     if args.resume:
-        logger.info(f"Resuming from checkpoint: {args.resume}")
+        print(f"Resuming from checkpoint: {args.resume}")
         trainer.load_checkpoint(args.resume)
+        print()
     
     # Train
     trainer.train()
@@ -289,3 +283,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
