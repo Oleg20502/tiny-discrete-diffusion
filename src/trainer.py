@@ -8,16 +8,15 @@ class Trainer:
         self,
         diffusion: Diffusion,
         model: nn.Module,
-        train_iter, # iterable that yields (x, y)
+        train_dataset,
         optimizer: torch.optim.Optimizer,
-        steps: int,
+        num_steps: int,
         device: torch.device,
         log_every: int = 100,
     ):
         self.diffusion = diffusion
 
-        self.train_iter = train_iter
-        self.steps = steps
+        self.num_steps = num_steps
         self.model = model
         self.optimizer = optimizer
         self.device = device
