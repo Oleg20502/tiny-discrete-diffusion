@@ -25,17 +25,31 @@ class Diffusion:
         """
         Get mean and variance of distribution q(x_t | x_0).
         """
-        probs = t * self.pi                         # [B, L, K]
-        probs.scatter_add_(-1, x0[..., None], (1 - t))
+        batch_size, seq_len = x0.shape
+        t = t[:, None, None]
+        
+        probs = (t * self.pi).expand(batch_size, seq_len, self.vocab_length).clone()
+        probs.scatter_add_(-1, x0[..., None], (1 - t).expand(batch_size, seq_len, 1))
         return probs
 
     def q_sample(self, x_start, t):
         """
         Diffuse data for a given number of diffusion steps.
         Sample from q(x_t | x_0).
+        
+        Args:
+            x_start: [B, L] original token indices
+            t: [B] diffusion time for each sample
+        Returns:
+            samples: [B, L] sampled token indices
         """
-        probs = self.q_probs(x_start, t)
-        return torch.multinomial(probs, num_samples=1, generator=self.generator)
+        probs = self.q_probs(x_start, t)  # [B, L, K]
+        batch_size, seq_len, vocab_size = probs.shape
+        
+        # Reshape for multinomial which expects [N, K]
+        probs_flat = probs.view(-1, vocab_size)  # [B*L, K]
+        samples = torch.multinomial(probs_flat, num_samples=1, generator=self.generator)  # [B*L, 1]
+        return samples.view(batch_size, seq_len)  # [B, L]
 
     def p_sample(self, model_output):
         """
@@ -59,8 +73,18 @@ class Diffusion:
         """
         Calculates loss for the given model, x0.
         """
-        t = 1 - torch.rand(size=(x0.size(0),), device=x0.device, generator=self.generator)
-        x_t = self.q_sample(x0, t)
-        model_output = model(x_t)
-        loss = t * F.cross_entropy(model_output.view(-1, model_output.size(-1)), x0.view(-1))
+        batch_size, seq_len = x0.shape
+        t = 1 - torch.rand(size=(batch_size,), device=x0.device, generator=self.generator)  # [B]
+        x_t = self.q_sample(x0, t)  # [B, L]
+        model_output = model(x_t)  # [B, L, K]
+        
+        # Compute per-token loss without reduction
+        loss_per_token = F.cross_entropy(
+            model_output.view(-1, model_output.size(-1)),
+            x0.view(-1),
+            reduction='none'
+        )  # [B*L]
+
+        loss_per_token = loss_per_token.view(batch_size, seq_len)
+        loss = (t[:, None] * loss_per_token).mean()
         return loss

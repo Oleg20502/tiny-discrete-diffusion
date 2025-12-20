@@ -10,7 +10,6 @@ from torch.utils.data import Dataset
 from datasets import load_dataset
 from transformers import BertTokenizer, BertModel, get_constant_schedule_with_warmup
 
-from model import DiffusionBERT
 from diffusion import Diffusion
 from trainer import Trainer, TrainingConfig
 
