@@ -3,6 +3,7 @@ import json
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 from datetime import datetime
@@ -12,9 +13,9 @@ from diffusion import Diffusion
 
 class TrainingConfig:
     """Configuration for training."""
-    
     def __init__(
         self,
+        max_steps: Optional[int] = None,
         num_epochs: int = 100,
         learning_rate: float = 1e-4,
         batch_size: int = 32,
@@ -27,6 +28,7 @@ class TrainingConfig:
         output_dir: str = "outputs",
         gradient_clip: Optional[float] = 1.0,
     ):
+        self.max_steps = max_steps
         self.num_epochs = num_epochs
         self.learning_rate = learning_rate
         self.batch_size = batch_size
@@ -52,6 +54,7 @@ class Trainer:
         model: nn.Module,
         diffusion: Diffusion,
         train_dataset,
+        collate_fn=None,
         config: Optional[TrainingConfig] = None,
         optimizer: Optional[torch.optim.Optimizer] = None,
         scheduler: Optional[torch.optim.lr_scheduler._LRScheduler] = None,
@@ -63,14 +66,18 @@ class Trainer:
         self.model = model.to(self.device)
         self.diffusion = diffusion
         
+        # Check if dataset is iterable (streaming) or map-style
+        self.is_iterable_dataset = hasattr(train_dataset, '__iter__') and not hasattr(train_dataset, '__len__')
+        
         # Setup data loader
         self.train_loader = DataLoader(
             train_dataset,
             batch_size=self.config.batch_size,
-            shuffle=True,
+            shuffle=not self.is_iterable_dataset,  # Can't shuffle streaming datasets
             num_workers=0,
             pin_memory=True,
             drop_last=True,
+            collate_fn=collate_fn,
         )
         
         # Setup optimizer
@@ -99,6 +106,9 @@ class Trainer:
         # Log file
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.log_file = self.logs_dir / f"train_log_{timestamp}.jsonl"
+        
+        # TensorBoard writer
+        self.tb_writer = SummaryWriter(log_dir=self.logs_dir / "tensorboard")
     
     def _log(self, data: Dict[str, Any]):
         """Log data to file and print."""
@@ -106,17 +116,36 @@ class Trainer:
         with open(self.log_file, "a") as f:
             f.write(json.dumps(data) + "\n")
     
+    def save_hyperparameters(self):
+        """Save all hyperparameters to a JSON file."""
+        hparams = {
+            "training": vars(self.config),
+            "model": {
+                "num_parameters": sum(p.numel() for p in self.model.parameters()),
+                "num_trainable_parameters": sum(p.numel() for p in self.model.parameters() if p.requires_grad),
+            },
+            "optimizer": {
+                "type": self.optimizer.__class__.__name__,
+                "lr": self.optimizer.param_groups[0]["lr"],
+                "betas": self.optimizer.param_groups[0].get("betas"),
+                "weight_decay": self.optimizer.param_groups[0].get("weight_decay"),
+            },
+            "scheduler": self.scheduler.__class__.__name__ if self.scheduler else None,
+            "device": str(self.device),
+            "timestamp": datetime.now().isoformat(),
+        }
+        
+        hparams_file = self.output_dir / "hparams.json"
+        with open(hparams_file, "w") as f:
+            json.dump(hparams, f, indent=2)
+        
+        print(f"Saved hyperparameters to {hparams_file}")
+    
     def _train_step(self, batch) -> float:
         """Execute a single training step."""
         self.model.train()
         
-        # Handle different batch formats
-        if isinstance(batch, (list, tuple)):
-            x = batch[0]
-        else:
-            x = batch
-        
-        x = x.to(self.device)
+        x = batch.to(self.device)
         self.optimizer.zero_grad()
         
         loss = self.diffusion.train_loss(self.model, x)
@@ -224,10 +253,16 @@ class Trainer:
         print(f"Starting training on {self.device}")
         print(f"Model parameters: {sum(p.numel() for p in self.model.parameters()):,}")
         print(f"Output directory: {self.output_dir}")
-        print("-" * 60)
+        if self.config.max_steps:
+            print(f"Max steps: {self.config.max_steps}")
+        else:
+            print(f"Num epochs: {self.config.num_epochs}")
+        
+        self.save_hyperparameters()
         
         running_loss = 0.0
         loss_count = 0
+        training_complete = False
         
         for epoch in range(self.config.num_epochs):
             self.current_epoch = epoch
@@ -253,6 +288,10 @@ class Trainer:
                     }
                     self._log(log_data)
                     
+                    # Log to TensorBoard
+                    self.tb_writer.add_scalar("train/loss", avg_loss, self.global_step)
+                    self.tb_writer.add_scalar("train/lr", lr, self.global_step)
+                    
                     print(
                         f"Step {self.global_step:>8d} | "
                         f"Epoch {epoch:>3d} | "
@@ -265,7 +304,7 @@ class Trainer:
                 
                 # Generate and save samples
                 if self.global_step % self.config.sample_every == 0:
-                    print(f"\nGenerating samples at step {self.global_step}...")
+                    print(f"\nGenerating samples at step {self.global_step}")
                     samples = self.generate_samples(self.global_step)
                     sample_file = self._save_samples(samples, self.global_step)
                     
@@ -286,9 +325,17 @@ class Trainer:
                 if self.global_step % self.config.save_every == 0:
                     checkpoint_path = self.save_checkpoint(self.global_step)
                     print(f"Saved checkpoint: {checkpoint_path}\n")
+                
+                # Check if we've reached max_steps
+                if self.config.max_steps and self.global_step >= self.config.max_steps:
+                    training_complete = True
+                    break
+            
+            if training_complete:
+                break
         
-        # Final save
-        self.save_checkpoint(self.global_step, is_best=True)
+        self.save_checkpoint(self.global_step)
+        self.tb_writer.close()
         print(f"\nTraining complete! Total steps: {self.global_step}")
         
         return self.model

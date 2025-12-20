@@ -4,6 +4,7 @@ import numpy as np
 import torch.nn.functional as F
 from tqdm import tqdm
 
+
 class Diffusion:
     """
     Class that simulates Diffusion process.
@@ -58,7 +59,7 @@ class Diffusion:
         """
         Calculates loss for the given model, x0.
         """
-        t = torch.rand(size=(x0.size(0),), device=x0.device, generator=self.generator)
+        t = 1 - torch.rand(size=(x0.size(0),), device=x0.device, generator=self.generator)
         x_t = self.q_sample(x0, t)
         model_output = model(x_t)
         loss = t * F.cross_entropy(model_output.view(-1, model_output.size(-1)), x0.view(-1))

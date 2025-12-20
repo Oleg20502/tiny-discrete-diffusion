@@ -1,168 +1,97 @@
-#!/usr/bin/env python3
-"""
-Training script for discrete diffusion model.
-
-Usage:
-    python scripts/train.py --vocab_size 256 --dim 256 --depth 6
-    
-Or with a bash script:
-    #!/bin/bash
-    python scripts/train.py \
-        --vocab_size 256 \
-        --dim 512 \
-        --depth 8 \
-        --num_heads 8 \
-        --batch_size 64 \
-        --learning_rate 1e-4 \
-        --num_epochs 100 \
-        --output_dir outputs/experiment_1
-"""
-
 import sys
 import argparse
 from pathlib import Path
 
-# Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 import torch
 from torch.utils.data import Dataset
+
+from datasets import load_dataset
+from transformers import BertTokenizer, BertModel, get_constant_schedule_with_warmup
 
 from model import DiffusionBERT
 from diffusion import Diffusion
 from trainer import Trainer, TrainingConfig
 
 
-class RandomTokenDataset(Dataset):
-    """
-    Dummy dataset that generates random tokens.
-    Replace this with your actual dataset.
-    """
-    
-    def __init__(self, vocab_size: int, seq_len: int, num_samples: int = 10000):
-        self.vocab_size = vocab_size
-        self.seq_len = seq_len
-        self.num_samples = num_samples
-    
-    def __len__(self):
-        return self.num_samples
-    
-    def __getitem__(self, idx):
-        return torch.randint(0, self.vocab_size, (self.seq_len,))
-
-
 def parse_args():
-    parser = argparse.ArgumentParser(
-        description="Train discrete diffusion model",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    parser = argparse.ArgumentParser()
     
-    # Model architecture
-    model_group = parser.add_argument_group("Model")
-    model_group.add_argument(
-        "--vocab_size", type=int, default=256,
-        help="Vocabulary size"
+    # Model
+    parser.add_argument(
+        "--model_name", type=str, default="bert-base-cased",
+        help="Hugging Face model name"
     )
-    model_group.add_argument(
-        "--dim", type=int, default=256,
-        help="Model hidden dimension"
-    )
-    model_group.add_argument(
-        "--depth", type=int, default=6,
-        help="Number of transformer layers"
-    )
-    model_group.add_argument(
-        "--num_heads", type=int, default=8,
-        help="Number of attention heads"
-    )
-    model_group.add_argument(
+    parser.add_argument(
         "--max_seq_len", type=int, default=512,
         help="Maximum sequence length"
     )
-    model_group.add_argument(
-        "--mlp_ratio", type=float, default=4.0,
-        help="MLP expansion ratio"
-    )
-    model_group.add_argument(
-        "--dropout", type=float, default=0.1,
-        help="Dropout probability"
-    )
     
     # Training
-    train_group = parser.add_argument_group("Training")
-    train_group.add_argument(
+    parser.add_argument(
         "--batch_size", type=int, default=32,
         help="Training batch size"
     )
-    train_group.add_argument(
+    parser.add_argument(
         "--learning_rate", type=float, default=1e-4,
         help="Learning rate"
     )
-    train_group.add_argument(
-        "--num_epochs", type=int, default=100,
-        help="Number of training epochs"
+    parser.add_argument(
+        "--max_steps", type=int, default=100,
+        help="Number of training steps"
     )
-    train_group.add_argument(
+    parser.add_argument(
         "--gradient_clip", type=float, default=1.0,
         help="Gradient clipping value (0 to disable)"
     )
-    train_group.add_argument(
+    parser.add_argument(
         "--weight_decay", type=float, default=0.01,
         help="AdamW weight decay"
     )
-    
-    # Data
-    data_group = parser.add_argument_group("Data")
-    data_group.add_argument(
-        "--seq_len", type=int, default=64,
-        help="Training sequence length"
-    )
-    data_group.add_argument(
-        "--num_train_samples", type=int, default=10000,
-        help="Number of training samples (for dummy dataset)"
+    parser.add_argument(
+        "--warmup_steps", type=int, default=0,
+        help="Number of warmup steps for learning rate scheduler"
     )
     
     # Logging and checkpointing
-    log_group = parser.add_argument_group("Logging")
-    log_group.add_argument(
+    parser.add_argument(
         "--output_dir", type=str, default="outputs",
         help="Output directory for checkpoints and logs"
     )
-    log_group.add_argument(
+    parser.add_argument(
         "--log_every", type=int, default=100,
         help="Log every N steps"
     )
-    log_group.add_argument(
+    parser.add_argument(
         "--sample_every", type=int, default=1000,
         help="Generate samples every N steps"
     )
-    log_group.add_argument(
+    parser.add_argument(
         "--save_every", type=int, default=5000,
         help="Save checkpoint every N steps"
     )
     
     # Sampling
-    sample_group = parser.add_argument_group("Sampling")
-    sample_group.add_argument(
+    parser.add_argument(
         "--num_samples", type=int, default=8,
         help="Number of samples to generate"
     )
-    sample_group.add_argument(
-        "--sample_steps", type=int, nargs="+", default=[10, 50, 100, 200],
+    parser.add_argument(
+        "--sample_steps", type=int, nargs="+", default=[1, 2, 4, 16],
         help="Diffusion steps to use for sampling"
     )
     
     # Misc
-    misc_group = parser.add_argument_group("Misc")
-    misc_group.add_argument(
+    parser.add_argument(
         "--seed", type=int, default=42,
         help="Random seed"
     )
-    misc_group.add_argument(
+    parser.add_argument(
         "--device", type=str, default="auto",
         help="Device to use (auto, cuda, cpu)"
     )
-    misc_group.add_argument(
+    parser.add_argument(
         "--resume", type=str, default=None,
         help="Path to checkpoint to resume from"
     )
@@ -185,10 +114,8 @@ def set_seed(seed: int):
 def main():
     args = parse_args()
     
-    # Set seed
     set_seed(args.seed)
     
-    # Device
     if args.device == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
@@ -202,52 +129,55 @@ def main():
     print()
     
     # Create model
-    print("Creating model...")
-    model = DiffusionBERT(
-        vocab_size=args.vocab_size,
-        dim=args.dim,
-        depth=args.depth,
-        num_heads=args.num_heads,
-        max_seq_len=args.max_seq_len,
-        mlp_ratio=args.mlp_ratio,
-        dropout=args.dropout,
-    )
-    print(f"  Vocab size: {args.vocab_size}")
-    print(f"  Dimension: {args.dim}")
-    print(f"  Depth: {args.depth}")
-    print(f"  Heads: {args.num_heads}")
-    print(f"  Parameters: {model.num_params:,}")
+    print("Loading model")
+    tokenizer = BertTokenizer.from_pretrained('bert-base-cased')
+    model = BertModel.from_pretrained("bert-base-cased")
+
+    vocab_size = len(tokenizer)
+    print(f"  Vocab size: {vocab_size}")
     print()
     
     # Create diffusion
     diffusion = Diffusion(
-        vocab_length=args.vocab_size,
+        vocab_length=vocab_size,
         seed=args.seed,
         device=device,
     )
     
-    # Create dataset
-    # NOTE: Replace this with your actual dataset
-    print("Creating dataset...")
-    train_dataset = RandomTokenDataset(
-        vocab_size=args.vocab_size,
-        seq_len=args.seq_len,
-        num_samples=args.num_train_samples,
-    )
-    print(f"  Samples: {len(train_dataset)}")
-    print(f"  Sequence length: {args.seq_len}")
+    train_dataset = load_dataset("roneneldan/TinyStories", split="train", streaming=True)
+
+    def tokenize_fn(example):
+        """Tokenize a single example and return input_ids as a tensor."""
+        tokens = tokenizer(
+            example["text"],
+            truncation=True,
+            max_length=args.max_seq_len,
+            padding="max_length",
+            return_tensors="pt",
+        )
+        return {"input_ids": tokens["input_ids"].squeeze(0)}
+
+    train_dataset = train_dataset.map(tokenize_fn, remove_columns=["text"])
+
+    def collate_fn(batch):
+        """Collate batch of examples into a single tensor."""
+        input_ids = torch.stack([torch.tensor(example["input_ids"]) for example in batch])
+        return input_ids
+
+    print(f"  Sequence length: {args.max_seq_len}")
+    print(f"  Max steps: {args.max_steps}")
     print()
     
     # Training config
     config = TrainingConfig(
-        num_epochs=args.num_epochs,
+        max_steps=args.max_steps,
         learning_rate=args.learning_rate,
         batch_size=args.batch_size,
         log_every=args.log_every,
         sample_every=args.sample_every,
         save_every=args.save_every,
         num_samples=args.num_samples,
-        sample_seq_len=args.seq_len,
+        sample_seq_len=args.max_seq_len,
         sample_steps=args.sample_steps,
         output_dir=args.output_dir,
         gradient_clip=args.gradient_clip if args.gradient_clip > 0 else None,
@@ -261,13 +191,21 @@ def main():
         weight_decay=args.weight_decay,
     )
     
+    # Create scheduler with warmup
+    scheduler = get_constant_schedule_with_warmup(
+        optimizer,
+        num_warmup_steps=args.warmup_steps,
+    )
+    
     # Create trainer
     trainer = Trainer(
         model=model,
         diffusion=diffusion,
         train_dataset=train_dataset,
+        collate_fn=collate_fn,
         config=config,
         optimizer=optimizer,
+        scheduler=scheduler,
         device=device,
     )
     
