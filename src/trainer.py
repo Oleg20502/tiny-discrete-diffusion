@@ -56,14 +56,13 @@ class Trainer:
         
         self.tokenizer = tokenizer
 
-        # Check if dataset is iterable (streaming) or map-style
         self.is_iterable_dataset = hasattr(train_dataset, '__iter__') and not hasattr(train_dataset, '__len__')
         
         # Setup data loader
         self.train_loader = DataLoader(
             train_dataset,
             batch_size=self.config.batch_size,
-            shuffle=not self.is_iterable_dataset,  # Can't shuffle streaming datasets
+            shuffle=not self.is_iterable_dataset,
             num_workers=0,
             pin_memory=True,
             drop_last=True,

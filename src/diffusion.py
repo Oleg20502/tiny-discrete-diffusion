@@ -88,7 +88,6 @@ class Diffusion:
         model_output = model(x_t)  # [B, L, K]
         logits = model_output.logits
         
-        # Compute per-token loss without reduction
         loss_per_token = F.cross_entropy(
             logits.view(-1, logits.size(-1)),
             x0.view(-1),
