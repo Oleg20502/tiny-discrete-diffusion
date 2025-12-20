@@ -77,7 +77,7 @@ def parse_args():
         help="Number of samples to generate"
     )
     parser.add_argument(
-        "--sample_steps", type=int, nargs="+", default=[1, 2, 4, 16],
+        "--sample_steps", type=int, nargs="+", default=[1, 2, 4, 16, 32],
         help="Diffusion steps to use for sampling"
     )
     
@@ -134,22 +134,13 @@ def main():
     
     train_dataset = load_dataset("roneneldan/TinyStories", split="train", streaming=True)
 
-    def tokenize_fn(example):
-        """Tokenize a single example and return input_ids as a tensor."""
-        tokens = tokenizer(
-            example["text"],
-            truncation=True,
-            max_length=args.max_seq_len,
-            padding="max_length",
-            return_tensors="pt",
-        )
-        return {"input_ids": tokens["input_ids"].squeeze(0)}
-
-    train_dataset = train_dataset.map(tokenize_fn, remove_columns=["text"])
-
     def collate_fn(batch):
         """Collate batch of examples into a single tensor."""
-        input_ids = torch.stack([example["input_ids"] for example in batch])
+        input_ids = []
+        for example in batch:
+            tokens = tokenizer(example["text"], truncation=True, max_length=args.max_seq_len, padding="max_length", return_tensors="pt")
+            input_ids.append(tokens["input_ids"].squeeze(0))
+        input_ids = torch.stack(input_ids)
         return input_ids
     
     # Training config
@@ -161,7 +152,7 @@ def main():
         sample_every=args.sample_every,
         save_every=args.save_every,
         num_samples=args.num_samples,
-        sample_seq_len=args.max_seq_len,
+        max_seq_len=args.max_seq_len,
         sample_steps=args.sample_steps,
         output_dir=args.output_dir,
         gradient_clip=args.gradient_clip if args.gradient_clip > 0 else None,
@@ -186,6 +177,7 @@ def main():
         model=model,
         diffusion=diffusion,
         train_dataset=train_dataset,
+        tokenizer=tokenizer,
         collate_fn=collate_fn,
         config=config,
         optimizer=optimizer,

@@ -63,15 +63,20 @@ class Diffusion:
         return self.sample_from_probs(probs)
 
     @torch.inference_mode()
-    def p_sample_loop(self, num_steps, num_tokens, model, batch_size):
+    def p_sample_loop(self, num_steps, num_tokens, model, batch_size, return_all_timesteps = False):
         """
         Samples a batch using diffusion model.
         """
         x = torch.randint(0, self.vocab_length, size=(batch_size, num_tokens), device=self.device, generator=self.generator)
-        for i in tqdm(range(num_steps)):
+        xs = [x]
+        for i in range(num_steps):
             model_output = model(x)
             x = self.p_sample(model_output.logits)
-        return x
+            xs.append(x)
+        
+        ret = x if not return_all_timesteps else torch.stack(xs, dim=1)
+        return ret
+
 
     def train_loss(self, model, x0):
         """
