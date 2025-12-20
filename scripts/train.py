@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import Dataset
 
 from datasets import load_dataset
-from transformers import BertTokenizer, BertModel, get_constant_schedule_with_warmup
+from transformers import BertTokenizer, BertForMaskedLM, get_constant_schedule_with_warmup
 
 from diffusion import Diffusion
 from trainer import Trainer, TrainingConfig
@@ -120,25 +120,14 @@ def main():
     else:
         device = torch.device(args.device)
     
-    print("=" * 60)
-    print("Discrete Diffusion Training")
-    print("=" * 60)
-    print(f"Device: {device}")
-    print(f"Seed: {args.seed}")
-    print()
-    
     # Create model
     print("Loading model")
     tokenizer = BertTokenizer.from_pretrained('bert-base-cased')
-    model = BertModel.from_pretrained("bert-base-cased")
-
-    vocab_size = len(tokenizer)
-    print(f"  Vocab size: {vocab_size}")
-    print()
+    model = BertForMaskedLM.from_pretrained("bert-base-cased")
     
     # Create diffusion
     diffusion = Diffusion(
-        vocab_length=vocab_size,
+        vocab_length=len(tokenizer),
         seed=args.seed,
         device=device,
     )
@@ -160,12 +149,8 @@ def main():
 
     def collate_fn(batch):
         """Collate batch of examples into a single tensor."""
-        input_ids = torch.stack([torch.tensor(example["input_ids"]) for example in batch])
+        input_ids = torch.stack([example["input_ids"] for example in batch])
         return input_ids
-
-    print(f"  Sequence length: {args.max_seq_len}")
-    print(f"  Max steps: {args.max_steps}")
-    print()
     
     # Training config
     config = TrainingConfig(
